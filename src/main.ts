@@ -435,6 +435,7 @@ class SumoLensApp {
       this.shell.setFollowActive(false);
     }
     this.syncCalibrationUi();
+    this.syncTransitUi();
     this.needsRender = true;
     this.renderSimulationFrame();
     this.pushInspectorUpdate();
@@ -476,6 +477,7 @@ class SumoLensApp {
       this.shell.setRoadColorMode(this.roadColorMode, hasObs);
     }
     this.syncCalibrationUi();
+    this.syncTransitUi();
     this.needsRender = true;
     this.renderSimulationFrame();
     this.pushInspectorUpdate();
@@ -791,6 +793,14 @@ class SumoLensApp {
       showRetry,
       showGuide: !hasPrecalc,
     });
+  }
+
+  private syncTransitUi(): void {
+    const active = this.activeBundle.manifest.transit ?? null;
+    const otherBundle = this.activeVariant === 'baseline' ? this.pair.intervention : this.pair.baseline;
+    const other = otherBundle?.manifest.transit ?? null;
+    this.shell.setTransitSummary(active, this.activeVariant === 'intervention' ? other : null, Boolean(other));
+    this.shell.setTransitStopsLegend((this.activeBundle.manifest.network?.transitStops?.length ?? 0) > 0);
   }
 
   private setRoadColorMode(mode: RoadColorMode): void {

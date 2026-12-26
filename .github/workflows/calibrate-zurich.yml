@@ -29,6 +29,21 @@ on:
         required: false
         type: string
         default: '0.25'
+      gtfs_url:
+        description: 'Optional HTTPS GTFS static ZIP URL (leave empty to skip GTFS sync)'
+        required: false
+        type: string
+        default: 'https://data.stadt-zuerich.ch/dataset/vbz_fahrplandaten_gtfs/download/2027_google_transit.zip'
+      gtfs_date:
+        description: 'Target GTFS service date (YYYY-MM-DD)'
+        required: false
+        type: string
+        default: '2027-01-13'
+      gtfs_start:
+        description: 'Target GTFS window start time (HH:MM:SS)'
+        required: false
+        type: string
+        default: '07:30:00'
 
 permissions:
   contents: write
@@ -74,6 +89,9 @@ jobs:
           END_VAL: ${{ inputs.end_sec || '3600' }}
           PROBES_VAL: ${{ inputs.max_probes || '25' }}
           HOLDOUT_VAL: ${{ inputs.holdout_fraction || '0.25' }}
+          GTFS_URL_VAL: ${{ inputs.gtfs_url }}
+          GTFS_DATE_VAL: ${{ inputs.gtfs_date || '2027-01-13' }}
+          GTFS_START_VAL: ${{ inputs.gtfs_start || '07:30:00' }}
         run: |
           if [ -z "$TOMTOM_API_FREE" ]; then
             echo "TOMTOM_API_FREE secret is not configured; aborting." >&2
@@ -82,6 +100,19 @@ jobs:
           EXTRA_ARGS=()
           if [ -n "$PERIOD_VAL" ]; then
             EXTRA_ARGS+=(--period "$PERIOD_VAL")
+          fi
+          if [ -n "$GTFS_URL_VAL" ]; then
+            case "$GTFS_URL_VAL" in
+              https://*) ;;
+              *)
+                echo "gtfs_url must start with https:// (got invalid URL)." >&2
+                exit 2
+                ;;
+            esac
+            EXTRA_ARGS+=(--gtfs "$GTFS_URL_VAL" --gtfs-date "$GTFS_DATE_VAL" --gtfs-start "$GTFS_START_VAL")
+            if [ "$GTFS_URL_VAL" = "https://data.stadt-zuerich.ch/dataset/vbz_fahrplandaten_gtfs/download/2027_google_transit.zip" ]; then
+              EXTRA_ARGS+=(--gtfs-feed-name "ZVV / VBZ 2027 (CC0)")
+            fi
           fi
           python3 tools/sumo_osm_wizard.py \
             --bbox=8.5345,47.3720,8.5455,47.3795 \
@@ -102,6 +133,21 @@ jobs:
             --eval-baseline \
             --gzip \
             -o public/samples/zurich.sumoviz
+          if [ -n "$GTFS_URL_VAL" ]; then
+            python3 - <<'PY'
+          import gzip, json, struct
+          from pathlib import Path
+          for fn in ("zurich-baseline.sumoviz", "zurich-intervention.sumoviz"):
+              raw = gzip.decompress((Path("public/samples") / fn).read_bytes())
+              _, _, _, mlen, _ = struct.unpack_from("<4sHHII", raw, 0)
+              m = json.loads(raw[16:16 + mlen].decode("utf-8"))
+              tr = m.get("transit")
+              assert isinstance(tr, dict), f"{fn}: missing manifest.transit despite gtfs_url"
+              assert tr.get("tripsMatched", 0) > 0, f"{fn}: tripsMatched == 0"
+              assert tr.get("stopsObserved", 0) > 0, f"{fn}: stopsObserved == 0"
+              print(f"Verified {fn}: GTFS matched={tr['tripsMatched']}/{tr['tripsInWindow']}, stops={tr['stopsObserved']}, OTP={tr['onTimePct']}%")
+          PY
+          fi
 
       - name: Verify TypeScript and tests
         run: npm run typecheck && npm test
@@ -115,5 +161,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add public/samples/zurich-baseline.sumoviz public/samples/zurich-intervention.sumoviz
-          git commit -m "chore(samples): refresh TomTom-calibrated Zurich A/B bundles"
+          git commit -m "chore(samples): refresh TomTom + GTFS Zurich A/B bundles"
           git push

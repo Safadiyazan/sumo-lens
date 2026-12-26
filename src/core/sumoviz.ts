@@ -341,6 +341,12 @@ export function decodeSumoVizSync(raw: ArrayBuffer | Uint8Array): SumoVizBundle 
 
   if (manifest.calibration !== undefined) {
     const cal = manifest.calibration as unknown as Record<string, unknown>;
+    if (!cal || typeof cal !== 'object' || Array.isArray(cal)) {
+      throw new SumoLensError({
+        code: 'INVALID_DATA',
+        message: 'Invalid manifest.calibration: expected an object.',
+      });
+    }
     const reqNonNeg = [
       'matchedLanes',
       'totalLanes',
@@ -402,9 +408,6 @@ export function decodeSumoVizSync(raw: ArrayBuffer | Uint8Array): SumoVizBundle 
     }
 
     if (
-      !cal ||
-      typeof cal !== 'object' ||
-      Array.isArray(cal) ||
       typeof cal.source !== 'string' ||
       typeof cal.capturedAt !== 'string' ||
       reqNonNeg.some((k) => !isNonNegNum(cal[k])) ||
@@ -435,6 +438,114 @@ export function decodeSumoVizSync(raw: ArrayBuffer | Uint8Array): SumoVizBundle 
         message: 'Invalid manifest.calibration summary fields inside .sumoviz.',
       });
     }
+  }
+
+  const MAX_TRANSIT_STOPS = 2000;
+  const MAX_TRANSIT_LINES = 64;
+
+  if (manifest.network?.transitStops !== undefined) {
+    if (!Array.isArray(manifest.network.transitStops)) {
+      throw new SumoLensError({
+        code: 'INVALID_DATA',
+        message: 'manifest.network.transitStops must be an array.',
+      });
+    }
+    if (manifest.network.transitStops.length > MAX_TRANSIT_STOPS) {
+      throw new SumoLensError({
+        code: 'INVALID_DATA',
+        message: `manifest.network.transitStops exceeds cap (${manifest.network.transitStops.length} > ${MAX_TRANSIT_STOPS}).`,
+      });
+    }
+    for (let si = 0; si < manifest.network.transitStops.length; si++) {
+      const st = manifest.network.transitStops[si] as unknown as Record<string, unknown>;
+      const bad = (field: string) =>
+        new SumoLensError({
+          code: 'INVALID_DATA',
+          message: `Invalid manifest.network.transitStops[${si}].${field}.`,
+        });
+      if (!st || typeof st !== 'object' || Array.isArray(st)) throw bad('entry');
+      if (typeof st.id !== 'string') throw bad('id');
+      if (typeof st.name !== 'string') throw bad('name');
+      if (typeof st.dx !== 'number' || !Number.isFinite(st.dx)) throw bad('dx');
+      if (typeof st.dy !== 'number' || !Number.isFinite(st.dy)) throw bad('dy');
+      if (st.mode !== 'tram' && st.mode !== 'bus') throw bad('mode');
+    }
+  }
+
+  if (manifest.transit !== undefined) {
+    const tr = manifest.transit as unknown as Record<string, unknown>;
+    const badTr = (field: string) =>
+      new SumoLensError({
+        code: 'INVALID_DATA',
+        message: `Invalid manifest.transit.${field}.`,
+      });
+    if (!tr || typeof tr !== 'object' || Array.isArray(tr)) {
+      throw new SumoLensError({
+        code: 'INVALID_DATA',
+        message: 'Invalid manifest.transit: expected an object.',
+      });
+    }
+    const isNonNegNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    const isNonNegInt = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+    const isFiniteNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+    const checkModeObj = (key: 'tram' | 'bus', m: unknown): void => {
+      if (!m || typeof m !== 'object' || Array.isArray(m)) throw badTr(`byMode.${key}`);
+      const o = m as Record<string, unknown>;
+      if (!isNonNegInt(o.trips)) throw badTr(`byMode.${key}.trips`);
+      if (!isNonNegInt(o.stopsObserved)) throw badTr(`byMode.${key}.stopsObserved`);
+      if (!isNonNegNum(o.onTimePct) || (o.onTimePct as number) > 100) throw badTr(`byMode.${key}.onTimePct`);
+      if (!isFiniteNum(o.delayP50Sec)) throw badTr(`byMode.${key}.delayP50Sec`);
+      if (!isFiniteNum(o.delayP90Sec)) throw badTr(`byMode.${key}.delayP90Sec`);
+      if ((o.delayP90Sec as number) < (o.delayP50Sec as number)) throw badTr(`byMode.${key}.delayP90Sec`);
+    };
+    if (tr.tripsRejected !== undefined) {
+      if (!tr.tripsRejected || typeof tr.tripsRejected !== 'object' || Array.isArray(tr.tripsRejected)) {
+        throw badTr('tripsRejected');
+      }
+      for (const [rk, rv] of Object.entries(tr.tripsRejected as Record<string, unknown>)) {
+        if (!isNonNegInt(rv)) throw badTr(`tripsRejected.${rk}`);
+      }
+    }
+    if (!Array.isArray(tr.lines) || tr.lines.length > MAX_TRANSIT_LINES) {
+      throw badTr('lines');
+    }
+    for (let li = 0; li < tr.lines.length; li++) {
+      const ln = tr.lines[li];
+      if (!ln || typeof ln !== 'object' || Array.isArray(ln)) throw badTr(`lines[${li}]`);
+      const lo = ln as Record<string, unknown>;
+      if (typeof lo.line !== 'string') throw badTr(`lines[${li}].line`);
+      if (lo.mode !== 'tram' && lo.mode !== 'bus') throw badTr(`lines[${li}].mode`);
+      if (!isNonNegInt(lo.trips)) throw badTr(`lines[${li}].trips`);
+      if (!isNonNegInt(lo.stopsObserved)) throw badTr(`lines[${li}].stopsObserved`);
+      if (!isNonNegNum(lo.onTimePct) || (lo.onTimePct as number) > 100) throw badTr(`lines[${li}].onTimePct`);
+      if (!isFiniteNum(lo.delayP50Sec)) throw badTr(`lines[${li}].delayP50Sec`);
+    }
+    if (typeof tr.source !== 'string') throw badTr('source');
+    if (typeof tr.feedName !== 'string') throw badTr('feedName');
+    if (typeof tr.serviceDate !== 'string') throw badTr('serviceDate');
+    if (typeof tr.windowStart !== 'string') throw badTr('windowStart');
+    if (typeof tr.windowEnd !== 'string') throw badTr('windowEnd');
+    if (tr.couplingMode !== 'sumo_schedule_coupled') throw badTr('couplingMode');
+    if (!isNonNegInt(tr.tripsInWindow)) throw badTr('tripsInWindow');
+    if (!isNonNegInt(tr.tripsMatched)) throw badTr('tripsMatched');
+    if ((tr.tripsMatched as number) > (tr.tripsInWindow as number)) throw badTr('tripsMatched');
+    if (!isNonNegInt(tr.stopsObserved)) throw badTr('stopsObserved');
+    if (!isNonNegNum(tr.onTimePct) || (tr.onTimePct as number) > 100) throw badTr('onTimePct');
+    if (!isFiniteNum(tr.delayP50Sec)) throw badTr('delayP50Sec');
+    if (!isFiniteNum(tr.delayP90Sec)) throw badTr('delayP90Sec');
+    if ((tr.delayP90Sec as number) < (tr.delayP50Sec as number)) throw badTr('delayP90Sec');
+    if (!isFiniteNum(tr.meanDelaySec)) throw badTr('meanDelaySec');
+    if (!isNonNegNum(tr.headwayCvMean)) throw badTr('headwayCvMean');
+    if (!isNonNegNum(tr.bunchingPct) || (tr.bunchingPct as number) > 100) throw badTr('bunchingPct');
+    if (tr.overtakeCount !== undefined && !isNonNegInt(tr.overtakeCount)) throw badTr('overtakeCount');
+    if (!isNonNegNum(tr.meanStopSnapDistM)) throw badTr('meanStopSnapDistM');
+    if (tr.singleSeedWarning !== undefined && typeof tr.singleSeedWarning !== 'boolean') {
+      throw badTr('singleSeedWarning');
+    }
+    const byMode = tr.byMode as Record<string, unknown> | undefined;
+    if (!byMode || typeof byMode !== 'object' || Array.isArray(byMode)) throw badTr('byMode');
+    checkModeObj('tram', byMode.tram);
+    checkModeObj('bus', byMode.bus);
   }
 
   const frameTimesOffset = align4(HEADER_BYTES + manifestByteLen);

@@ -52,6 +52,9 @@ export interface LaneInspectInfo {
   x: number;
   y: number;
   roadColorMode: RoadColorMode;
+  kind?: 'lane' | 'transit-stop';
+  stopName?: string;
+  stopMode?: 'tram' | 'bus';
   speedLimit?: number;
   simSpeedMps?: number;
   simSampleCount?: number;
@@ -132,6 +135,14 @@ interface CrosswalkStripeDatum {
 
 interface SignalDatum {
   pos: [number, number, number];
+}
+
+interface TransitStopDatum {
+  id: string;
+  name: string;
+  pos: [number, number, number];
+  polygon: [number, number, number][];
+  mode: 'tram' | 'bus';
 }
 
 interface StopLineDatum {
@@ -223,6 +234,7 @@ export class SceneController {
   private junctionPolygons: JunctionDatum[] = [];
   private crosswalkStripes: CrosswalkStripeDatum[] = [];
   private signalPoints: SignalDatum[] = [];
+  private transitStops: TransitStopDatum[] = [];
   private stopLines: StopLineDatum[] = [];
   private parkPolygons: ParkDatum[] = [];
   private gridLines: GridLineDatum[] = [];
@@ -514,6 +526,7 @@ export class SceneController {
     this.junctionPolygons = this.buildJunctionData(bundle);
     this.crosswalkStripes = this.buildCrosswalkStripes(bundle);
     this.signalPoints = this.buildSignalData(bundle);
+    this.transitStops = this.buildTransitStopData(bundle);
     this.stopLines = this.buildStopLineData(bundle);
     this.parkPolygons = this.buildParkData(bundle);
     this.gridLines = this.buildGridLineData(this.boundsMeters);
@@ -998,6 +1011,37 @@ export class SceneController {
     return out;
   }
 
+  private buildTransitStopData(bundle: SumoVizBundle): TransitStopDatum[] {
+    const stops = bundle.manifest.network?.transitStops;
+    if (!stops || stops.length === 0) return [];
+    const out: TransitStopDatum[] = [];
+    const cap = Math.min(stops.length, 500);
+    for (let i = 0; i < cap; i++) {
+      const st = stops[i];
+      if (!st || !Number.isFinite(st.dx) || !Number.isFinite(st.dy)) continue;
+      if (st.mode !== 'tram' && st.mode !== 'bus') continue;
+      const [lon, lat] = metersToLonLat(st.dx, st.dy, this.anchorLon, this.anchorLat);
+      const r = 3.2;
+      const dTop = metersToLonLat(st.dx, st.dy + r, this.anchorLon, this.anchorLat);
+      const dRight = metersToLonLat(st.dx + r, st.dy, this.anchorLon, this.anchorLat);
+      const dBot = metersToLonLat(st.dx, st.dy - r, this.anchorLon, this.anchorLat);
+      const dLeft = metersToLonLat(st.dx - r, st.dy, this.anchorLon, this.anchorLat);
+      out.push({
+        id: st.id,
+        name: st.name,
+        pos: [lon, lat, 0.56],
+        polygon: [
+          [dTop[0], dTop[1], 0.58],
+          [dRight[0], dRight[1], 0.58],
+          [dBot[0], dBot[1], 0.58],
+          [dLeft[0], dLeft[1], 0.58],
+        ],
+        mode: st.mode,
+      });
+    }
+    return out;
+  }
+
   private buildStopLineData(bundle: SumoVizBundle): StopLineDatum[] {
     const stopLines = bundle.manifest.network?.stopLines;
     if (!stopLines || stopLines.length === 0) return [];
@@ -1371,6 +1415,94 @@ export class SceneController {
           updateTriggers: { getFillColor: [this.theme], getLineColor: [this.theme] },
         })
       );
+    }
+
+    if (this.transitStops.length > 0) {
+      const tramStops = this.transitStops.filter((s) => s.mode === 'tram');
+      const busStops = this.transitStops.filter((s) => s.mode === 'bus');
+      const stopStroke: [number, number, number, number] = meta.isDark
+        ? [15, 23, 42, 245]
+        : [255, 255, 255, 245];
+      const handleStopHover = (info: { object?: TransitStopDatum; x: number; y: number }) => {
+        if (this.pinnedLaneId !== null) return;
+        if (!info.object) {
+          this.onLaneInspect?.(null);
+          return;
+        }
+        this.onLaneInspect?.({
+          kind: 'transit-stop',
+          id: info.object.id,
+          stopName: info.object.name,
+          stopMode: info.object.mode,
+          x: info.x,
+          y: info.y,
+          roadColorMode: this.roadColorMode,
+        });
+      };
+      const handleStopClick = (info: { object?: TransitStopDatum; x: number; y: number }) => {
+        const d = info.object;
+        if (!d) {
+          this.clearPinnedLaneInspect();
+          return;
+        }
+        if (this.pinnedLaneId === d.id) {
+          this.clearPinnedLaneInspect();
+          return;
+        }
+        this.pinnedLaneId = d.id;
+        this.onLaneInspect?.({
+          kind: 'transit-stop',
+          id: d.id,
+          stopName: d.name,
+          stopMode: d.mode,
+          x: info.x,
+          y: info.y,
+          roadColorMode: this.roadColorMode,
+        });
+      };
+      if (tramStops.length > 0) {
+        layers.push(
+          new PolygonLayer<TransitStopDatum>({
+            id: 'sumo-transit-tram-stops',
+            data: tramStops,
+            getPolygon: (d) => d.polygon,
+            filled: true,
+            stroked: true,
+            getFillColor: meta.isDark ? [96, 165, 250, 240] : [14, 78, 173, 240],
+            getLineColor: stopStroke,
+            getLineWidth: 1.5,
+            lineWidthUnits: 'pixels',
+            lineWidthMinPixels: 1.5,
+            pickable: true,
+            onHover: handleStopHover,
+            onClick: handleStopClick,
+            updateTriggers: { getFillColor: [this.theme], getLineColor: [this.theme] },
+          })
+        );
+      }
+      if (busStops.length > 0) {
+        layers.push(
+          new ScatterplotLayer<TransitStopDatum>({
+            id: 'sumo-transit-bus-stops',
+            data: busStops,
+            getPosition: (d) => d.pos,
+            getRadius: 2.6,
+            radiusUnits: 'meters',
+            radiusMinPixels: 2.5,
+            radiusMaxPixels: 6,
+            getFillColor: meta.isDark ? [251, 191, 36, 240] : [194, 102, 0, 240],
+            getLineColor: stopStroke,
+            getLineWidth: 1.2,
+            lineWidthUnits: 'pixels',
+            stroked: true,
+            filled: true,
+            pickable: true,
+            onHover: handleStopHover,
+            onClick: handleStopClick,
+            updateTriggers: { getFillColor: [this.theme], getLineColor: [this.theme] },
+          })
+        );
+      }
     }
 
     this.staticLayers = layers;

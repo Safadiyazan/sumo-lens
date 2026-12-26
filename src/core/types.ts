@@ -43,6 +43,58 @@ export interface NetworkPark {
   pts: number[];
 }
 
+export interface NetworkTransitStop {
+  id: string;
+  name: string;
+  dx: number;
+  dy: number;
+  mode: 'tram' | 'bus';
+}
+
+export interface TransitModeStats {
+  trips: number;
+  stopsObserved: number;
+  onTimePct: number;
+  delayP50Sec: number;
+  delayP90Sec: number;
+}
+
+export interface TransitLineStats {
+  line: string;
+  mode: 'tram' | 'bus';
+  trips: number;
+  stopsObserved: number;
+  onTimePct: number;
+  delayP50Sec: number;
+}
+
+export interface TransitSyncSummary {
+  source: string;
+  feedName: string;
+  serviceDate: string;
+  windowStart: string;
+  windowEnd: string;
+  couplingMode: 'sumo_schedule_coupled';
+  tripsInWindow: number;
+  tripsMatched: number;
+  tripsRejected?: Record<string, number>;
+  stopsObserved: number;
+  onTimePct: number;
+  delayP50Sec: number;
+  delayP90Sec: number;
+  meanDelaySec: number;
+  headwayCvMean: number;
+  bunchingPct: number;
+  overtakeCount?: number;
+  meanStopSnapDistM: number;
+  byMode: {
+    tram: TransitModeStats;
+    bus: TransitModeStats;
+  };
+  lines: TransitLineStats[];
+  singleSeedWarning?: boolean;
+}
+
 export interface NetworkJunction {
   pts: number[];
 }
@@ -155,6 +207,7 @@ export interface SumoVizManifest {
   vTypes: string[];
   kpis?: ScenarioKpis;
   calibration?: CalibrationSummary;
+  transit?: TransitSyncSummary;
   network?: {
     lanes: NetworkLane[];
     junctions?: NetworkJunction[];
@@ -163,6 +216,7 @@ export interface SumoVizManifest {
     stopLines?: NetworkStopLine[];
     tlLogics?: Record<string, TlPhase[]>;
     parks?: NetworkPark[];
+    transitStops?: NetworkTransitStop[];
   };
 }
 

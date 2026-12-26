@@ -7,6 +7,7 @@ import type {
   ScenarioDelta,
   ScenarioKpis,
   ThemeId,
+  TransitSyncSummary,
 } from '../core/types';
 import {
   CITY_PRESETS,
@@ -24,6 +25,7 @@ import {
   getSpeedRampHex,
 } from '../render/palettes';
 import { DEFAULT_MIN_CONFIDENCE } from '../core/trafficTheory';
+import { formatTransitScorecard } from '../core/transitFormat';
 import type { LaneInspectInfo } from '../render/sceneController';
 import type { BasemapConfig } from '../render/basemapAdapter';
 
@@ -185,6 +187,10 @@ export class AppShell {
   private readonly legendCalClosureLbl: HTMLSpanElement;
   private readonly legendCalNoDataSwatch: HTMLSpanElement;
   private readonly legendCalNote: HTMLSpanElement;
+  private readonly legendTransitRow: HTMLDivElement;
+  private readonly legendTramSwatch: HTMLSpanElement;
+  private readonly legendBusSwatch: HTMLSpanElement;
+  private hasTransitStopsLegend = false;
   private readonly attributionPill: HTMLDivElement;
   private readonly laneTooltip: HTMLDivElement;
 
@@ -223,6 +229,14 @@ export class AppShell {
   private readonly calFetchBtn: HTMLButtonElement;
   private readonly calRetryBtn: HTMLButtonElement;
   private readonly calGuideBtn: HTMLButtonElement;
+  private readonly transitSection: HTMLDivElement;
+  private readonly transitSource: HTMLElement;
+  private readonly transitCoupling: HTMLElement;
+  private readonly transitOtp: HTMLElement;
+  private readonly transitDelay: HTMLElement;
+  private readonly transitHeadway: HTMLElement;
+  private readonly transitModes: HTMLElement;
+  private readonly transitNote: HTMLDivElement;
 
   private readonly loadModal: HTMLDivElement;
   private readonly loadTabBtns: Map<string, HTMLButtonElement> = new Map();
@@ -453,7 +467,30 @@ export class AppShell {
       this.legendCalNote
     );
 
-    this.legendStrip.append(this.legendSpeedRow, this.legendTypeRow, this.legendCalRow);
+    this.legendTransitRow = el('div', 'class-dots');
+    this.legendTransitRow.id = 'legend-transit-row';
+    this.legendTransitRow.style.display = 'none';
+    this.legendTransitRow.style.marginLeft = '8px';
+    this.legendTransitRow.style.paddingLeft = '8px';
+    this.legendTransitRow.style.borderLeft = '1px solid var(--border)';
+    const tramItem = el('span', 'class-dot-item');
+    this.legendTramSwatch = el('span', 'swatch');
+    this.legendTramSwatch.style.width = '7px';
+    this.legendTramSwatch.style.height = '7px';
+    this.legendTramSwatch.style.borderRadius = '1px';
+    this.legendTramSwatch.style.transform = 'rotate(45deg)';
+    this.legendTramSwatch.style.border = '1px solid rgba(255,255,255,0.85)';
+    tramItem.append(this.legendTramSwatch, document.createTextNode('Tram stop'));
+    const busItem = el('span', 'class-dot-item');
+    this.legendBusSwatch = el('span', 'swatch');
+    this.legendBusSwatch.style.width = '8px';
+    this.legendBusSwatch.style.height = '8px';
+    this.legendBusSwatch.style.borderRadius = '50%';
+    this.legendBusSwatch.style.border = '1px solid rgba(255,255,255,0.85)';
+    busItem.append(this.legendBusSwatch, document.createTextNode('Bus stop'));
+    this.legendTransitRow.append(tramItem, busItem);
+
+    this.legendStrip.append(this.legendSpeedRow, this.legendTypeRow, this.legendCalRow, this.legendTransitRow);
 
     this.laneTooltip = el('div', 'lane-tooltip float-surface mono');
     this.laneTooltip.id = 'lane-provenance-tooltip';
@@ -790,6 +827,30 @@ export class AppShell {
     calActions.append(this.calFetchBtn, this.calRetryBtn, this.calGuideBtn);
     calSection.append(this.calDl, this.calStatusNote, calActions);
 
+    this.transitSection = el('div');
+    this.transitSection.id = 'transit-section';
+    this.transitSection.hidden = true;
+    this.transitSection.appendChild(el('h3', 'section-label', 'Transit Schedule (GTFS)'));
+    const transitDl = el('dl', 'cal-dl mono');
+    const makeTransitRow = (k: string) => {
+      const row = el('div', 'cal-dl-row');
+      row.appendChild(el('dt', undefined, k));
+      const v = el('dd', undefined, '—');
+      row.appendChild(v);
+      transitDl.appendChild(row);
+      return v;
+    };
+    this.transitSource = makeTransitRow('Feed / Window');
+    this.transitCoupling = makeTransitRow('Coupling / Trips');
+    this.transitOtp = makeTransitRow('OTP (-30/+120s)');
+    this.transitDelay = makeTransitRow('Delay P50 / P90');
+    this.transitHeadway = makeTransitRow('Headway CV / Bunch');
+    this.transitModes = makeTransitRow('Modes');
+    this.transitNote = el('div', 'kpi-sub mono', '');
+    this.transitNote.setAttribute('aria-live', 'polite');
+    this.transitNote.style.marginTop = '5px';
+    this.transitSection.append(transitDl, this.transitNote);
+
     const diagSection = el('div');
     diagSection.appendChild(el('h3', 'section-label', 'Diagnostics'));
     const makeDiagRow = (k: string) => {
@@ -805,7 +866,7 @@ export class AppShell {
     this.diagFrameMs = makeDiagRow('P95 Frame');
     this.diagTeleports = makeDiagRow('Teleports');
 
-    drawerBody.append(this.provenanceBadge, kpiGrid, haltGroup, this.compareSection, calSection, diagSection);
+    drawerBody.append(this.provenanceBadge, kpiGrid, haltGroup, this.compareSection, calSection, this.transitSection, diagSection);
     this.inspectorDrawer.append(drawerHeader, drawerBody);
 
     // Build Load Data Modal
@@ -1645,6 +1706,7 @@ export class AppShell {
   }
 
   private syncLegendRows(): void {
+    this.syncTransitLegend();
     const mode = this.activeRoadColorMode;
     if (mode === 'neutral') {
       this.legendCalRow.style.display = 'none';
@@ -1863,12 +1925,54 @@ export class AppShell {
     this.calStatusNote.textContent = `${statusNote ?? `Captured ${summary.capturedAt}`}${seedNote}`;
   }
 
+  setTransitSummary(
+    summary: TransitSyncSummary | null,
+    baselineArm: TransitSyncSummary | null = null,
+    otherArmHasTransit = false
+  ): void {
+    const fmt = formatTransitScorecard(summary, baselineArm, otherArmHasTransit);
+    this.transitSection.hidden = fmt.hidden;
+    this.transitSource.textContent = fmt.sourceText;
+    this.transitSource.title = fmt.sourceTitle;
+    this.transitCoupling.textContent = fmt.couplingText;
+    this.transitOtp.textContent = fmt.otpText;
+    this.transitDelay.textContent = fmt.delayText;
+    this.transitHeadway.textContent = fmt.headwayText;
+    this.transitModes.textContent = fmt.modesText;
+    this.transitNote.textContent = fmt.provenanceText;
+  }
+
+  setTransitStopsLegend(hasStops: boolean): void {
+    this.hasTransitStopsLegend = hasStops;
+    this.syncTransitLegend();
+  }
+
+  private syncTransitLegend(): void {
+    this.legendTransitRow.style.display = this.hasTransitStopsLegend ? 'inline-flex' : 'none';
+    const isDark = this.currentTheme === 'slate';
+    this.legendTramSwatch.style.background = isDark ? 'rgb(96, 165, 250)' : 'rgb(14, 78, 173)';
+    this.legendBusSwatch.style.background = isDark ? 'rgb(251, 191, 36)' : 'rgb(194, 102, 0)';
+  }
+
   setLaneTooltip(info: LaneInspectInfo | null): void {
     if (!info) {
       this.laneTooltip.hidden = true;
       return;
     }
     while (this.laneTooltip.firstChild) this.laneTooltip.removeChild(this.laneTooltip.firstChild);
+    if (info.kind === 'transit-stop') {
+      const modeLbl = info.stopMode === 'tram' ? 'Tram Stop' : 'Bus Stop';
+      const title = el('div', undefined, `${modeLbl} · ${info.stopName ?? info.id}`);
+      title.style.fontWeight = '700';
+      this.laneTooltip.appendChild(title);
+      this.laneTooltip.appendChild(el('div', undefined, `GTFS schedule-coupled stop · ${info.id}`));
+      const left = Math.min(window.innerWidth - 276, Math.max(12, info.x + 14));
+      const top = Math.min(window.innerHeight - 96, Math.max(12, info.y + 14));
+      this.laneTooltip.style.left = `${left}px`;
+      this.laneTooltip.style.top = `${top}px`;
+      this.laneTooltip.hidden = false;
+      return;
+    }
     const title = el('div', undefined, `Lane ${info.id}`);
     title.style.fontWeight = '700';
     this.laneTooltip.appendChild(title);
