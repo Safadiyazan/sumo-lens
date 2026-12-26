@@ -214,6 +214,8 @@ def _build_osm_network(
     tls_type: str,
     include_pedestrians: bool = False,
     include_rail: bool = False,
+    keep_ptstops: bool = False,
+    ptstop_out: Path | None = None,
 ) -> Path:
     netconvert = shutil.which("netconvert")
     if not netconvert:
@@ -246,6 +248,10 @@ def _build_osm_network(
         "--keep-edges.components", "1",
         "--no-turnarounds.tls", "true",
     ]
+    if keep_ptstops or ptstop_out is not None:
+        cmd.append("--geometry.remove.keep-ptstops")
+    if ptstop_out is not None:
+        cmd.extend(["--ptstop-output", str(ptstop_out)])
     if include_pedestrians:
         cmd.extend(["--sidewalks.guess", "--crossings.guess", "--walkingareas"])
     _run(cmd)
@@ -281,7 +287,7 @@ def _write_vtypes(work_dir: Path) -> Path:
   <vType id="bus" vClass="bus" length="12.0" minGap="3.0" maxSpeed="11.1" accel="1.5" decel="3.5" sigma="0.4"/>
   <vType id="truck" vClass="truck" length="7.1" minGap="3.0" maxSpeed="11.1" accel="1.4" decel="3.5" sigma="0.4"/>
   <vType id="bike" vClass="bicycle" length="1.6" minGap="1.2" maxSpeed="5.6" accel="1.2" decel="3.0" sigma="0.5"/>
-  <vType id="tram" vClass="tram" length="18.0" minGap="3.0" maxSpeed="13.89" accel="1.2" decel="2.5" sigma="0.2"/>
+  <vType id="tram" vClass="tram" length="24.0" minGap="3.0" maxSpeed="13.89" accel="1.2" decel="2.5" sigma="0.15"/>
 </additional>
 """,
         encoding="utf-8",
@@ -298,6 +304,8 @@ def _generate_multiclass_routes(
     seed: int,
     period_override: float | None = None,
     weights_prefix: Path | None = None,
+    skip_classes: set[str] | None = None,
+    allow_empty: bool = False,
 ) -> tuple[Path, list[Path]]:
     random_trips = _find_sumo_tool("randomTrips.py")
     if not random_trips:
@@ -308,6 +316,9 @@ def _generate_multiclass_routes(
     route_files: list[Path] = []
 
     for idx, cls in enumerate(vehicles):
+        if skip_classes and cls in skip_classes:
+            print(f"[sumo-lens] Skipping randomTrips for '{cls}' (replaced by coupled GTFS schedule).")
+            continue
         vclass, prefix, _ = VEHICLE_SPECS[cls]
         period = round(base_period * VEHICLE_SHARE_MULTIPLIER[cls], 2)
         trips_path = work_dir / f"trips_{cls}.xml"
@@ -405,7 +416,7 @@ def _generate_multiclass_routes(
             else:
                 print(f"[warn] Skipping class '{cls}' ({tail}).", file=sys.stderr)
 
-    if not route_files:
+    if not route_files and not allow_empty:
         raise RuntimeError("No valid vehicle routes could be generated for the selected network/bbox.")
     return vtypes_path, route_files
 
@@ -422,6 +433,7 @@ def _run_sumo_and_report(
     sumocfg: Path | None = None,
     extra_args: list[str] | None = None,
     additional_files: list[Path] | None = None,
+    stop_output: Path | None = None,
 ) -> int:
     # Always run SUMO Krauss physics at <= 0.5s (tau=1.0s) to prevent numerical collisions,
     # while sampling FCD output at the requested step_length via --fcd-output.period.
@@ -466,6 +478,8 @@ def _run_sumo_and_report(
                     all_add.append(af)
         if all_add:
             cmd.extend(["-a", ",".join(str(p) for p in all_add)])
+    if stop_output is not None:
+        cmd.extend(["--stop-output", str(stop_output)])
     if extra_args:
         cmd.extend(extra_args)
     proc = _run(cmd, capture=True)
@@ -548,6 +562,8 @@ def _convert_to_sumoviz(
     osm_path: Path | None = None,
     tomtom_snapshot: Path | None = None,
     calibration_split: str = "in_sample",
+    gtfs_stop_output: Path | None = None,
+    gtfs_schedule_meta: Path | None = None,
 ) -> None:
     cmd = [
         sys.executable,
@@ -566,6 +582,21 @@ def _convert_to_sumoviz(
         cmd.extend(["--osm", str(osm_path)])
     if tomtom_snapshot and tomtom_snapshot.is_file():
         cmd.extend(["--tomtom-snapshot", str(tomtom_snapshot), "--calibration-split", calibration_split])
+    if (
+        gtfs_stop_output is not None
+        and gtfs_stop_output.is_file()
+        and gtfs_schedule_meta is not None
+        and gtfs_schedule_meta.is_file()
+    ):
+        cmd.extend([
+            "--gtfs-stop-output", str(gtfs_stop_output),
+            "--gtfs-schedule-meta", str(gtfs_schedule_meta),
+        ])
+    elif gtfs_schedule_meta is not None and gtfs_schedule_meta.is_file():
+        print(
+            f"[warn] Missing GTFS --stop-output file ({gtfs_stop_output}); skipping manifest.transit scoring.",
+            file=sys.stderr,
+        )
     if use_gzip:
         cmd.append("--gzip")
     _run(cmd)
@@ -617,6 +648,10 @@ def main() -> int:
     parser.add_argument("--tomtom-max-probes", type=int, default=25, help="Max stratified TomTom probes when calibrating (default: 25).")
     parser.add_argument("--holdout-fraction", type=float, default=0.25, help="Fraction of TomTom segments held out for spatial evaluation (default: 0.25, 0=in-sample).")
     parser.add_argument("--eval-baseline", action="store_true", help="When calibrating, also run an uncalibrated baseline pass on identical held-out lanes for ablation.")
+    parser.add_argument("--gtfs", default=None, help="Optional GTFS static ZIP path, HTTPS URL, or preset ('zurich-vbz') for schedule-coupled tram/bus sync.")
+    parser.add_argument("--gtfs-date", default="2027-01-13", help="Target GTFS service date YYYY-MM-DD (default: 2027-01-13 Wednesday).")
+    parser.add_argument("--gtfs-start", default="07:30:00", help="Target GTFS window start HH:MM:SS (default: 07:30:00 AM peak).")
+    parser.add_argument("--gtfs-feed-name", default=None, help="Optional display name for the GTFS feed inside manifest.transit.")
     parser.add_argument("--allow-large", action="store_true", help="Bypass 25 km² bbox safety cap.")
     parser.add_argument("--keep-sumo-files", type=Path, default=None, help="Optional folder to save generated .net.xml, routes, and osm.sumocfg.")
     parser.add_argument("--gzip", action="store_true", help="Gzip-compress output .sumoviz bundle(s).")
@@ -688,6 +723,8 @@ def main() -> int:
         if args.sumocfg is not None:
             if args.calibrate_tomtom:
                 print("[warn] --calibrate-tomtom is ignored with --sumocfg (use --tomtom-snapshot for post-hoc evaluation).", file=sys.stderr)
+            if args.gtfs:
+                print("[warn] --gtfs is ignored with --sumocfg (include GTFS stops/routes directly in your .sumocfg).", file=sys.stderr)
             net_base = args.net_for_cfg
             _run_sumo_and_report(
                 sumo_bin, net_base, [], None, fcd_base, end, step_length, seed, sumocfg=args.sumocfg
@@ -705,12 +742,25 @@ def main() -> int:
             )
         else:
             osm_path: Path | None = None
+            ptstop_out: Path | None = None
             if bbox is not None:
                 osm_path = _download_osm_bbox(bbox, work_dir / "area.osm.xml", work_dir)
                 inc_peds = "pedestrian" in vehicles
-                inc_rail = "rail" in vehicles
-                net_base = _build_osm_network(osm_path, work_dir / "net_static.net.xml", "static", inc_peds, inc_rail)
-                net_intv = _build_osm_network(osm_path, work_dir / "net_actuated.net.xml", "actuated", inc_peds, inc_rail) if ab_compare else None
+                inc_rail = ("rail" in vehicles) or (args.gtfs is not None)
+                keep_pt = args.gtfs is not None
+                ptstop_out = (work_dir / "osm_ptstops.add.xml") if keep_pt else None
+                net_base = _build_osm_network(
+                    osm_path, work_dir / "net_static.net.xml", "static", inc_peds, inc_rail,
+                    keep_ptstops=keep_pt, ptstop_out=ptstop_out,
+                )
+                net_intv = (
+                    _build_osm_network(
+                        osm_path, work_dir / "net_actuated.net.xml", "actuated", inc_peds, inc_rail,
+                        keep_ptstops=keep_pt,
+                        ptstop_out=(work_dir / "osm_ptstops_intv.add.xml") if keep_pt else None,
+                    )
+                    if ab_compare else None
+                )
             elif args.preset == "grid":
                 net_base = _generate_grid_network(work_dir, args.grid_number, args.grid_length, args.lanes, "static")
                 net_intv = _generate_grid_network(work_dir, args.grid_number, args.grid_length, args.lanes, "actuated") if ab_compare else None
@@ -726,6 +776,62 @@ def main() -> int:
             eval_split = "in_sample"
             weights_prefix: Path | None = None
             extra_additional: list[Path] = []
+            gtfs_additional: list[Path] = []
+            gtfs_route_file: Path | None = None
+            gtfs_meta_json: Path | None = None
+            gtfs_stops_add: Path | None = None
+            gtfs_skip_classes: set[str] | None = None
+
+            if args.gtfs:
+                tools_dir = str(Path(__file__).resolve().parent)
+                if tools_dir not in sys.path:
+                    sys.path.insert(0, tools_dir)
+                from gtfs_pt_sync import GTFS_PRESETS, compile_gtfs_for_sumo, fetch_gtfs_zip
+
+                gtfs_spec = str(args.gtfs).strip()
+                feed_label = args.gtfs_feed_name
+                if gtfs_spec in GTFS_PRESETS:
+                    gtfs_url, preset_label = GTFS_PRESETS[gtfs_spec]
+                    feed_label = feed_label or preset_label
+                    gtfs_zip = fetch_gtfs_zip(gtfs_url, work_dir / "gtfs_feed.zip")
+                elif "://" in gtfs_spec:
+                    if not gtfs_spec.startswith("https://"):
+                        print(f"[error] Only https:// GTFS URLs are permitted (got: {gtfs_spec})", file=sys.stderr)
+                        return 2
+                    feed_label = feed_label or Path(gtfs_spec.split("?", 1)[0]).stem or "GTFS Static"
+                    gtfs_zip = fetch_gtfs_zip(gtfs_spec, work_dir / "gtfs_feed.zip")
+                else:
+                    gtfs_zip = Path(gtfs_spec).resolve()
+                    if not gtfs_zip.is_file():
+                        print(f"[error] GTFS ZIP not found: {gtfs_zip}", file=sys.stderr)
+                        return 2
+                    feed_label = feed_label or gtfs_zip.stem
+
+                print(f"[sumo-lens] Compiling coupled GTFS schedule ({feed_label}, date={args.gtfs_date}, start={args.gtfs_start}, dur={end}s)…")
+                gtfs_res = compile_gtfs_for_sumo(
+                    gtfs_zip,
+                    net_base,
+                    work_dir,
+                    service_date=args.gtfs_date,
+                    window_start=args.gtfs_start,
+                    duration_sec=end,
+                    feed_name=feed_label,
+                    ptstop_path=ptstop_out,
+                )
+                print(
+                    f"[sumo-lens] GTFS coupled: {gtfs_res.trips_matched}/{gtfs_res.trips_in_window} trips "
+                    f"across {gtfs_res.transit_stops_count} directional stop(s) "
+                    f"(date={gtfs_res.service_date_used}{' [fallback]' if gtfs_res.date_fallback else ''}, "
+                    f"rejections={gtfs_res.rejections})."
+                )
+                if gtfs_res.trips_matched > 0:
+                    gtfs_stops_add = gtfs_res.stops_add_path
+                    gtfs_additional.append(gtfs_res.stops_add_path)
+                    gtfs_route_file = gtfs_res.routes_rou_path
+                    gtfs_meta_json = gtfs_res.meta_json_path
+                    gtfs_skip_classes = {"bus", "rail"}
+                else:
+                    print("[warn] GTFS feed matched 0 connected trips inside network; keeping synthetic bus/rail routes.", file=sys.stderr)
 
             if args.calibrate_tomtom or args.tomtom_snapshot is not None:
                 tools_dir = str(Path(__file__).resolve().parent)
@@ -834,11 +940,19 @@ def main() -> int:
                 uncal_dir = work_dir / "uncal"
                 uncal_dir.mkdir(parents=True, exist_ok=True)
                 uncal_vtypes, uncal_routes = _generate_multiclass_routes(
-                    uncal_dir, net_base, vehicles, demand, end, seed, period_override=args.period
+                    uncal_dir, net_base, vehicles, demand, end, seed,
+                    period_override=args.period,
+                    skip_classes=gtfs_skip_classes,
+                    allow_empty=(gtfs_route_file is not None),
                 )
+                if gtfs_route_file is not None:
+                    uncal_routes.append(gtfs_route_file)
                 fcd_uncal = work_dir / "fcd_uncal.xml"
                 out_uncal = work_dir / "uncal.sumoviz"
-                _run_sumo_and_report(sumo_bin, net_base, uncal_routes, uncal_vtypes, fcd_uncal, end, step_length, seed)
+                _run_sumo_and_report(
+                    sumo_bin, net_base, uncal_routes, uncal_vtypes, fcd_uncal, end, step_length, seed,
+                    additional_files=gtfs_additional or None,
+                )
                 _convert_to_sumoviz(
                     fcd_uncal, net_base, out_uncal, display_name, "Uncalibrated", args.warmup, True, args.free_flow_speed,
                     tomtom_snapshot=eval_snap_path, calibration_split=eval_split,
@@ -854,8 +968,14 @@ def main() -> int:
                 seed,
                 period_override=args.period,
                 weights_prefix=weights_prefix,
+                skip_classes=gtfs_skip_classes,
+                allow_empty=(gtfs_route_file is not None),
             )
+            if gtfs_route_file is not None:
+                route_files.append(gtfs_route_file)
 
+            run_additional = [*extra_additional, *gtfs_additional]
+            stop_out_base = (work_dir / "stop_output_base.xml") if gtfs_meta_json is not None else None
             col_base = _run_sumo_and_report(
                 sumo_bin,
                 net_base,
@@ -865,7 +985,8 @@ def main() -> int:
                 end,
                 step_length,
                 seed,
-                additional_files=extra_additional or None,
+                additional_files=run_additional or None,
+                stop_output=stop_out_base,
             )
             base_tag = f"Baseline · Fixed-Time ({col_base} col)" if ab_compare else args.scenario_tag
             _convert_to_sumoviz(
@@ -880,6 +1001,8 @@ def main() -> int:
                 osm_path=osm_path,
                 tomtom_snapshot=eval_snap_path,
                 calibration_split=eval_split,
+                gtfs_stop_output=stop_out_base,
+                gtfs_schedule_meta=gtfs_meta_json,
             )
 
             def _scored_motorized_lanes(m: dict[str, object]) -> dict[str, dict[str, object]]:
@@ -917,6 +1040,15 @@ def main() -> int:
                     print(f"[sumo-lens] Level-1 Uncalibrated vs Calibrated Ablation ({eval_split}, shared n=0): no overlapping scored lanes.", file=sys.stderr)
 
             if net_intv is not None and intv_out is not None:
+                if gtfs_stops_add is not None and gtfs_stops_add.is_file():
+                    from gtfs_pt_sync import verify_gtfs_stop_lanes_parity
+
+                    try:
+                        verify_gtfs_stop_lanes_parity(net_base, net_intv, gtfs_stops_add)
+                    except ValueError as exc:
+                        print(f"[error] {exc}", file=sys.stderr)
+                        return 2
+                stop_out_intv = (work_dir / "stop_output_intv.xml") if gtfs_meta_json is not None else None
                 col_intv = _run_sumo_and_report(
                     sumo_bin,
                     net_intv,
@@ -927,7 +1059,8 @@ def main() -> int:
                     step_length,
                     seed,
                     extra_args=["--tls.actuated.jam-threshold", "15"],
-                    additional_files=extra_additional or None,
+                    additional_files=run_additional or None,
+                    stop_output=stop_out_intv,
                 )
                 intv_tag = f"Intervention · Actuated ({col_intv} col)"
                 _convert_to_sumoviz(
@@ -942,19 +1075,50 @@ def main() -> int:
                     osm_path=osm_path,
                     tomtom_snapshot=eval_snap_path,
                     calibration_split=eval_split,
+                    gtfs_stop_output=stop_out_intv,
+                    gtfs_schedule_meta=gtfs_meta_json,
                 )
 
-                # Print symmetric shared-lane comparison across both A/B arms when calibrated
-                if eval_snap_path is not None:
+                # Print symmetric shared-lane / shared-stop comparison across both A/B arms
+                if eval_snap_path is not None or gtfs_meta_json is not None:
                     bm = _read_sumoviz_manifest(base_out)
                     im = _read_sumoviz_manifest(intv_out)
-                    b_lanes = _scored_motorized_lanes(bm)
-                    i_lanes = _scored_motorized_lanes(im)
-                    shared = sorted(set(b_lanes) & set(i_lanes))
-                    if shared:
-                        b_rmse = math.sqrt(sum(((float(b_lanes[k]["simSpeedMps"]) - float(b_lanes[k]["obsSpeedMps"])) * 3.6) ** 2 for k in shared) / len(shared))
-                        i_rmse = math.sqrt(sum(((float(i_lanes[k]["simSpeedMps"]) - float(i_lanes[k]["obsSpeedMps"])) * 3.6) ** 2 for k in shared) / len(shared))
-                        print(f"[sumo-lens] Shared-lane calibration ({eval_split}, n={len(shared)}, 1 seed): Base RMSE={b_rmse:.2f} km/h vs Intv RMSE={i_rmse:.2f} km/h")
+                    if eval_snap_path is not None:
+                        b_lanes = _scored_motorized_lanes(bm)
+                        i_lanes = _scored_motorized_lanes(im)
+                        shared = sorted(set(b_lanes) & set(i_lanes))
+                        if shared:
+                            b_rmse = math.sqrt(sum(((float(b_lanes[k]["simSpeedMps"]) - float(b_lanes[k]["obsSpeedMps"])) * 3.6) ** 2 for k in shared) / len(shared))
+                            i_rmse = math.sqrt(sum(((float(i_lanes[k]["simSpeedMps"]) - float(i_lanes[k]["obsSpeedMps"])) * 3.6) ** 2 for k in shared) / len(shared))
+                            print(f"[sumo-lens] Shared-lane calibration ({eval_split}, n={len(shared)}, 1 seed): Base RMSE={b_rmse:.2f} km/h vs Intv RMSE={i_rmse:.2f} km/h")
+                    if (
+                        gtfs_meta_json is not None
+                        and stop_out_base is not None
+                        and stop_out_intv is not None
+                        and stop_out_base.is_file()
+                        and stop_out_intv.is_file()
+                    ):
+                        from gtfs_pt_sync import compare_paired_gtfs_stop_outputs
+
+                        paired = compare_paired_gtfs_stop_outputs(
+                            stop_out_base, stop_out_intv, gtfs_meta_json, warmup_sec=args.warmup
+                        )
+                        print(
+                            f"[sumo-lens] GTFS shared-stop adherence (n={paired['sharedStops']}, "
+                            f"baseOnly={paired['baseOnlyStops']}, intvOnly={paired['intvOnlyStops']}, 1 seed): "
+                            f"Base OTP={paired['baseOtpPct']}% (P50={paired['baseP50Sec']}s, P90={paired['baseP90Sec']}s) "
+                            f"vs Intv OTP={paired['intvOtpPct']}% (P50={paired['intvP50Sec']}s, P90={paired['intvP90Sec']}s)"
+                        )
+            elif gtfs_meta_json is not None:
+                bm = _read_sumoviz_manifest(base_out)
+                bt = bm.get("transit")
+                if isinstance(bt, dict):
+                    print(
+                        f"[sumo-lens] GTFS schedule adherence (1 seed): "
+                        f"OTP={bt.get('onTimePct')}% (P50={bt.get('delayP50Sec')}s, P90={bt.get('delayP90Sec')}s, "
+                        f"HW CV={bt.get('headwayCvMean')}, bunching={bt.get('bunchingPct')}%, "
+                        f"overtakes={bt.get('overtakeCount', 0)}, stops={bt.get('stopsObserved')})"
+                    )
 
             if args.keep_sumo_files is not None:
                 args.keep_sumo_files.mkdir(parents=True, exist_ok=True)
@@ -965,7 +1129,9 @@ def main() -> int:
                 add_names = ["vtypes.add.xml"]
                 if active_snap_path is not None and active_snap_path.is_file():
                     shutil.copy2(active_snap_path, args.keep_sumo_files / "tomtom_snapshot.json")
-                for af in extra_additional:
+                if gtfs_meta_json is not None and gtfs_meta_json.is_file():
+                    shutil.copy2(gtfs_meta_json, args.keep_sumo_files / gtfs_meta_json.name)
+                for af in run_additional:
                     if af.is_file():
                         shutil.copy2(af, args.keep_sumo_files / af.name)
                         add_names.append(af.name)

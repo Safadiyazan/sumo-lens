@@ -862,6 +862,8 @@ def convert_fcd_to_sumoviz(
     osm_path: Optional[Path] = None,
     tomtom_snapshot: Optional[Path] = None,
     calibration_split: str = "in_sample",
+    gtfs_stop_output: Optional[Path] = None,
+    gtfs_schedule_meta: Optional[Path] = None,
 ) -> tuple[bytes, dict[str, object]]:
     frame_times = _make_array("f", 4)
     frame_offsets = _make_array("I", 4)
@@ -1222,6 +1224,26 @@ def convert_fcd_to_sumoviz(
         manifest["network"] = net_manifest
         flags = 1
 
+    if (gtfs_stop_output is None) != (gtfs_schedule_meta is None):
+        raise ValueError("gtfs_stop_output and gtfs_schedule_meta must be supplied together.")
+    if gtfs_stop_output is not None and gtfs_schedule_meta is not None:
+        if not gtfs_schedule_meta.is_file():
+            raise FileNotFoundError(f"GTFS schedule metadata not found: {gtfs_schedule_meta}")
+        _script_dir = str(Path(__file__).resolve().parent)
+        if _script_dir not in sys.path:
+            sys.path.insert(0, _script_dir)
+        from gtfs_pt_sync import evaluate_gtfs_stop_output
+
+        transit_summary, transit_stops_out = evaluate_gtfs_stop_output(
+            gtfs_stop_output,
+            gtfs_schedule_meta,
+            warmup_sec=max(0.0, warmup_sec),
+            seed_count=max(1, seed_count),
+        )
+        manifest["transit"] = transit_summary
+        if "network" in manifest and isinstance(manifest["network"], dict) and transit_stops_out:
+            manifest["network"]["transitStops"] = transit_stops_out
+
     manifest_bytes = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if len(manifest_bytes) > MAX_MANIFEST_BYTES:
         raise ValueError(
@@ -1316,6 +1338,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         choices=("in_sample", "spatial_holdout", "temporal_holdout"),
         help="Evaluation split label stored in manifest.calibration (default: in_sample).",
     )
+    p.add_argument(
+        "--gtfs-stop-output",
+        type=Path,
+        default=None,
+        help="Optional SUMO --stop-output XML for GTFS schedule adherence scoring.",
+    )
+    p.add_argument(
+        "--gtfs-schedule-meta",
+        type=Path,
+        default=None,
+        help="Optional gtfs_schedule_meta.json emitted by tools/gtfs_pt_sync.py.",
+    )
     p.add_argument("--gzip", action="store_true", help="Gzip-compress output payload (auto-detected by SUMO Lens).")
     return p
 
@@ -1335,6 +1369,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     if args.tomtom_snapshot is not None and not args.tomtom_snapshot.is_file():
         print(f"[error] TomTom snapshot not found: {args.tomtom_snapshot}", file=sys.stderr)
+        return 2
+    if (args.gtfs_stop_output is None) != (args.gtfs_schedule_meta is None):
+        print("[error] --gtfs-stop-output and --gtfs-schedule-meta must be supplied together.", file=sys.stderr)
+        return 2
+    if args.gtfs_schedule_meta is not None and not args.gtfs_schedule_meta.is_file():
+        print(f"[error] GTFS schedule metadata not found: {args.gtfs_schedule_meta}", file=sys.stderr)
         return 2
 
     scenario_name = args.name or re.sub(
@@ -1357,6 +1397,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             osm_path=args.osm,
             tomtom_snapshot=args.tomtom_snapshot,
             calibration_split=args.calibration_split,
+            gtfs_stop_output=args.gtfs_stop_output,
+            gtfs_schedule_meta=args.gtfs_schedule_meta,
         )
     except (ValueError, FileNotFoundError) as exc:
         print(f"[error] {exc}", file=sys.stderr)
