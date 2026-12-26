@@ -120,7 +120,7 @@ jobs:
             --demand "$DEMAND_VAL" \
             "${EXTRA_ARGS[@]}" \
             --end "$END_VAL" \
-            --step-length 2.0 \
+            --step-length 1.0 \
             --warmup 60 \
             --seed 42 \
             --free-flow-speed 13.89 \

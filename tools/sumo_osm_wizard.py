@@ -283,11 +283,11 @@ def _write_vtypes(work_dir: Path) -> Path:
     vtypes_path.write_text(
         """<?xml version="1.0" encoding="UTF-8"?>
 <additional>
-  <vType id="car" vClass="passenger" length="5.0" minGap="2.5" maxSpeed="13.89" accel="2.6" decel="4.5" sigma="0.5"/>
-  <vType id="bus" vClass="bus" length="12.0" minGap="3.0" maxSpeed="11.1" accel="1.5" decel="3.5" sigma="0.4"/>
-  <vType id="truck" vClass="truck" length="7.1" minGap="3.0" maxSpeed="11.1" accel="1.4" decel="3.5" sigma="0.4"/>
-  <vType id="bike" vClass="bicycle" length="1.6" minGap="1.2" maxSpeed="5.6" accel="1.2" decel="3.0" sigma="0.5"/>
-  <vType id="tram" vClass="tram" length="24.0" minGap="3.0" maxSpeed="13.89" accel="1.2" decel="2.5" sigma="0.15"/>
+  <vType id="car" vClass="passenger" length="5.0" minGap="2.5" maxSpeed="13.89" accel="2.6" decel="4.5" sigma="0.5" jmIgnoreKeepClearTime="-1"/>
+  <vType id="bus" vClass="bus" length="12.0" minGap="3.5" maxSpeed="11.1" speedFactor="0.85" accel="1.5" decel="3.5" sigma="0.35"/>
+  <vType id="truck" vClass="truck" length="7.1" minGap="3.0" maxSpeed="11.1" accel="1.4" decel="3.5" sigma="0.4" jmIgnoreKeepClearTime="-1"/>
+  <vType id="bike" vClass="bicycle" length="1.6" minGap="1.2" maxSpeed="5.6" accel="1.2" decel="3.0" sigma="0.5" jmIgnoreKeepClearTime="-1"/>
+  <vType id="tram" vClass="tram" length="24.0" minGap="4.0" maxSpeed="11.1" speedFactor="0.72" accel="1.2" decel="2.5" sigma="0.15"/>
 </additional>
 """,
         encoding="utf-8",
