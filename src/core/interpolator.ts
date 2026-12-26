@@ -84,7 +84,7 @@ export function interpolateAtTime(
     const dy0 = dyMeters[i];
     const h0 = (headingU16[i] / 65535) * 360;
     const v0 = speedU16[i] / 100;
-    const type = (vType[i] <= 3 ? vType[i] : 0) as VehicleTypeCode;
+    const type = (vType[i] <= 5 ? vType[i] : 0) as VehicleTypeCode;
 
     let dx = dx0;
     let dy = dy0;
