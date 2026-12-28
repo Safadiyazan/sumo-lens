@@ -1,3 +1,4 @@
+import { CITY_SAMPLES } from './core/citySamples';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles/main.css';
 
@@ -141,7 +142,7 @@ class SumoLensApp {
         onHaltingThresholdChange: (mps) => this.setHaltingThreshold(mps),
         onLoadDemo: (id) => this.loadDemo(id),
         onLoadRealSample: () => void this.loadRealSample(),
-        onLoadRealNycSample: () => void this.loadRealNycSample(true),
+        onLoadCitySample: (id) => void this.loadCitySample(true, id),
         onWizardToggle: (open) => this.handleWizardToggle(open),
         onWizardCityPreset: (cityId) => this.handleWizardCityPreset(cityId),
         onWizardSearchPlace: (query) => void this.handleWizardSearchPlace(query),
@@ -204,7 +205,7 @@ class SumoLensApp {
       this.connectGoogleBasemap(initialBasemap, false);
     }
     if (demoId === 'nyc-corridor') {
-      void this.loadRealNycSample(false);
+      void this.loadCitySample(false, 'zurich');
     } else if (demoId === 'blueprint-grid') {
       void this.loadRealSample();
     }
@@ -506,18 +507,19 @@ class SumoLensApp {
     }
   }
 
-  private async loadRealNycSample(explicit: boolean): Promise<void> {
+  private async loadCitySample(explicit: boolean, cityId: string): Promise<void> {
+    const city = CITY_SAMPLES.find((c) => c.id === cityId) ?? CITY_SAMPLES[0];
     try {
       if (explicit) {
         this.shell.setLoadError(null, false);
-        this.shell.setLoadProgress(true, 20, 'Fetching Real Eclipse SUMO 1.18 Zurich A/B…');
+        this.shell.setLoadProgress(true, 20, `Fetching ${city.label} A/B…`);
       }
       const [baseRes, intvRes] = await Promise.all([
-        fetch('./samples/zurich-baseline.sumoviz', { signal: AbortSignal.timeout(10_000) }),
-        fetch('./samples/zurich-intervention.sumoviz', { signal: AbortSignal.timeout(10_000) }),
+        fetch(`./samples/${city.id}-baseline.sumoviz`, { signal: AbortSignal.timeout(10_000) }),
+        fetch(`./samples/${city.id}-intervention.sumoviz`, { signal: AbortSignal.timeout(10_000) }),
       ]);
       if (!baseRes.ok || !intvRes.ok) {
-        throw new Error(`HTTP ${baseRes.status}/${intvRes.status} loading Zurich OSM samples`);
+        throw new Error(`HTTP ${baseRes.status}/${intvRes.status} loading ${city.label} samples`);
       }
       const [baseBuf, intvBuf] = await Promise.all([baseRes.arrayBuffer(), intvRes.arrayBuffer()]);
       const [baseBundle, intvBundle] = await Promise.all([
@@ -526,9 +528,9 @@ class SumoLensApp {
       ]);
       const paired = pairSumoVizBundles([baseBundle, intvBundle]);
       const pair: ScenarioPair = {
-        id: 'zurich-real-osm',
-        label: 'Zurich, Switzerland — 1h Peak (Real OSM)',
-        subtitle: '3,600s · 7.7K agents · 4.7M records · 12 real TLS',
+        id: `${city.id}-real-osm`,
+        label: `${city.label} — 1h Peak (Real OSM)`,
+        subtitle: city.subtitle,
         defaultTheme: 'paper',
         baseline: paired.baseline,
         intervention: paired.intervention,
@@ -539,16 +541,16 @@ class SumoLensApp {
       // Only silently upgrade Frame 1 if user hasn't already loaded a different dataset
       if (explicit || this.pair.id === 'nyc-corridor') {
         this.applyScenarioPair(pair, true);
-        if (explicit) this.shell.showNotice('Loaded real Eclipse SUMO 1.18 Zurich A/B.');
+        if (explicit) this.shell.showNotice(`Loaded ${city.label} A/B.`);
       }
     } catch (err) {
       if (explicit) {
         this.shell.setLoadProgress(false);
         this.shell.setLoadError(
-          sanitizeErrorMessage(err instanceof Error ? err.message : 'Failed to load real Zurich OSM sample.')
+          sanitizeErrorMessage(err instanceof Error ? err.message : 'Failed to load city sample.')
         );
       } else {
-        console.warn('[sumo-lens] zurich sample auto-load skipped:', err);
+        console.warn('[sumo-lens] city sample auto-load skipped:', err);
       }
     }
   }

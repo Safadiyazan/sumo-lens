@@ -1,0 +1,85 @@
+name: Build City Samples (TomTom + GTFS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cities:
+        description: 'Comma-separated city ids (zurich,nyc,london,haifa,rio)'
+        required: false
+        type: string
+        default: 'zurich,nyc,london,haifa,rio'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-city-samples
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Eclipse SUMO
+        run: |
+          python3 -m pip install --quiet eclipse-sumo==1.21.0
+          SUMO_HOME="$(python3 -c 'import sumo, pathlib; print(pathlib.Path(sumo.__file__).resolve().parent)')"
+          echo "SUMO_HOME=$SUMO_HOME" >> "$GITHUB_ENV"
+          echo "$SUMO_HOME/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: Build selected cities
+        env:
+          TOMTOM_API_FREE: ${{ secrets.TOMTOM_API_FREE }}
+          CITIES: ${{ inputs.cities || 'zurich,nyc,london,haifa,rio' }}
+        run: |
+          [ -n "$TOMTOM_API_FREE" ] || { echo "TOMTOM_API_FREE secret missing" >&2; exit 1; }
+          # id|name|bbox(W,S,E,N)|gtfs https url (optional; empty = TomTom-only)
+          cat > /tmp/cities.txt <<'EOF'
+          zurich|Zurich, Switzerland — 1h Peak (Real OSM)|8.5345,47.3720,8.5455,47.3795|https://data.stadt-zuerich.ch/dataset/vbz_fahrplandaten_gtfs/download/2027_google_transit.zip
+          nyc|New York, US — 1h Peak (Real OSM)|-73.9872,40.7524,-73.9794,40.7572|https://rrgtfsfeeds.s3.amazonaws.com/gtfs_m.zip
+          london|London, UK — 1h Peak (Real OSM)|-0.1450,51.5120,-0.1330,51.5180|
+          haifa|Haifa, Israel — 1h Peak (Real OSM)|34.9930,32.8030,35.0040,32.8100|
+          rio|Rio de Janeiro, Brazil — 1h Peak (Real OSM)|-43.1810,-22.9145,-43.1700,-22.9075|
+          EOF
+          FAILED=""
+          while IFS='|' read -r id name bbox gtfs; do
+            id="$(echo "$id" | xargs)"
+            [ -n "$id" ] || continue
+            case ",$CITIES," in *",$id,"*) ;; *) continue ;; esac
+            run() {
+              python3 tools/sumo_osm_wizard.py --bbox="$bbox" \
+                --vehicles car,bus,truck,bike,pedestrian,rail --demand medium \
+                --end 3600 --step-length 1.0 --warmup 60 --seed 42 --free-flow-speed 13.89 \
+                --name "$name" --ab-compare --calibrate-tomtom --require-tomtom \
+                --tomtom-max-probes 25 --holdout-fraction 0.25 --eval-baseline --gzip \
+                -o "public/samples/$id.sumoviz" "$@"
+            }
+            echo "=== $id ==="
+            if [ -n "$gtfs" ] && run --gtfs "$gtfs" --gtfs-date 2027-01-13 --gtfs-start 07:30:00; then
+              echo "$id: built with GTFS"
+            elif run; then
+              echo "$id: built TomTom-only (no GTFS)"
+            else
+              echo "::warning::$id failed"; FAILED="$FAILED $id"
+            fi
+          done < /tmp/cities.txt
+          echo "Failed cities:${FAILED:- none}"
+      - run: npm run typecheck && npm test
+      - name: Commit bundles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/samples/*-baseline.sumoviz public/samples/*-intervention.sumoviz
+          git diff --cached --quiet && { echo "No changes"; exit 0; }
+          git commit -m "chore(samples): refresh city A/B bundles"
+          git pull --rebase origin main
+          git push

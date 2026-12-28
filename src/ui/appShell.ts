@@ -1,3 +1,4 @@
+import { CITY_SAMPLES } from '../core/citySamples';
 import type {
   BasemapProvider,
   CalibrationSummary,
@@ -91,7 +92,7 @@ export interface AppShellCallbacks {
   onHaltingThresholdChange: (mps: number) => void;
   onLoadDemo: (demoId: 'nyc-corridor' | 'blueprint-grid') => void;
   onLoadRealSample: () => void;
-  onLoadRealNycSample: () => void;
+  onLoadCitySample: (id: string) => void;
   onWizardToggle: (open: boolean) => void;
   onWizardCityPreset: (cityId: string) => void;
   onWizardSearchPlace: (query: string) => void;
@@ -1030,15 +1031,13 @@ export class AppShell {
     const demoHeader = el('h3', 'section-label', 'Samples');
     const demoGrid = el('div', 'demo-grid');
 
-    const realNycCard = el('button', 'demo-card');
-    realNycCard.id = 'btn-load-real-nyc';
-    realNycCard.type = 'button';
-    realNycCard.append(
-      el('span', 'demo-card-title', 'Zurich, Switzerland (1h Peak · Real OSM A/B)'),
-      el('span', 'demo-card-sub', '3,600s · 7.7K agents · 4.7M records · 12 real TLS')
-    );
-    realNycCard.addEventListener('click', () => {
-      this.cb.onLoadRealNycSample();
+    const cityCards = CITY_SAMPLES.map((city) => {
+      const card = el('button', 'demo-card');
+      card.id = `btn-load-city-${city.id}`;
+      card.type = 'button';
+      card.append(el('span', 'demo-card-title', city.label), el('span', 'demo-card-sub', city.subtitle));
+      card.addEventListener('click', () => this.cb.onLoadCitySample(city.id));
+      return card;
     });
 
     const realSumoCard = el('button', 'demo-card');
@@ -1051,7 +1050,7 @@ export class AppShell {
     realSumoCard.addEventListener('click', () => {
       this.cb.onLoadRealSample();
     });
-    demoGrid.append(realNycCard, realSumoCard);
+    demoGrid.append(...cityCards, realSumoCard);
 
     tabFiles.append(dropzone, slotsGrid, armActions, this.progressBox, this.loadErrorBox, demoHeader, demoGrid);
     this.loadTabPanels.set('files', tabFiles);
