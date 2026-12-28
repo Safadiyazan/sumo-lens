@@ -2,6 +2,8 @@
 
 *Open-science, zero-backend successor to `Cesium-SUMO` — legacy CesiumJS/Flask stack preserved at tag `v0-cesium-legacy` and branch `legacy/v0-cesium`.*
 
+<img width="270" height="144" alt="SUMO_LENS" src="https://github.com/user-attachments/assets/02deb86e-4ec9-4600-8c81-d9909f0ff9cd" />
+
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Safadiyazan/sumo-lens/blob/main/colab/sumo_runner.ipynb)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-174EA6.svg)](LICENSE)
 
