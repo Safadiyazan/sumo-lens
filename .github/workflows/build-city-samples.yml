@@ -68,6 +68,11 @@ jobs:
               echo "$id: built with GTFS"
             elif run; then
               echo "$id: built TomTom-only (no GTFS)"
+            elif python3 tools/sumo_osm_wizard.py --bbox="$bbox" \
+                --vehicles car,bus,truck,bike,pedestrian,rail --demand medium \
+                --end 3600 --step-length 1.0 --warmup 60 --seed 42 --free-flow-speed 13.89 \
+                --name "$name" --ab-compare --gzip -o "public/samples/$id.sumoviz"; then
+              echo "$id: built uncalibrated (no TomTom coverage, no GTFS)"
             else
               echo "::warning::$id failed"; FAILED="$FAILED $id"
             fi

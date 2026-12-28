@@ -38,7 +38,7 @@ Each sample is a real 1-hour SUMO run on real OpenStreetMap roads, with a baseli
 | Zurich, Switzerland | HB / Bahnhofstrasse | VBZ | Yes |
 | New York, US | Midtown | MTA Manhattan buses | Yes |
 | London, UK | Oxford Circus | — | Yes |
-| Haifa, Israel | Hadar | — | Yes |
+| Haifa, Israel | Hadar | — | Not available (no probe coverage) |
 | Rio de Janeiro, Brazil | Centro | — | Yes |
 
 ## Run your own
