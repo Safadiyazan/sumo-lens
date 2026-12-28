@@ -534,7 +534,7 @@ class SumoLensApp {
         defaultTheme: 'paper',
         baseline: paired.baseline,
         intervention: paired.intervention,
-        cameraHint: { zoom: 16.0, pitch: 56, bearing: -18 },
+        cameraHint: { zoom: 12.2, pitch: 50, bearing: -12 },
       };
       this.shell.setLoadProgress(false);
       if (explicit) this.shell.closeModals();

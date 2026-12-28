@@ -6,9 +6,9 @@ export interface CitySample {
 }
 
 export const CITY_SAMPLES: readonly CitySample[] = [
-  { id: 'zurich', label: 'Zurich, Switzerland', subtitle: 'Trams + buses · GTFS · TomTom' },
-  { id: 'nyc', label: 'New York, US', subtitle: 'Midtown grid · TomTom' },
-  { id: 'london', label: 'London, UK', subtitle: 'Oxford Circus · TomTom' },
-  { id: 'haifa', label: 'Haifa, Israel', subtitle: 'Hadar · OSM only' },
-  { id: 'rio', label: 'Rio de Janeiro, Brazil', subtitle: 'Centro · TomTom' },
+  { id: 'zurich', label: 'Zurich, Switzerland', subtitle: 'Bahnhofstrasse · 10×10 km · GTFS · TomTom' },
+  { id: 'nyc', label: 'New York, US', subtitle: 'Times Square · 10×10 km · GTFS · TomTom' },
+  { id: 'london', label: 'London, UK', subtitle: 'Trafalgar Square · 10×10 km · GTFS · TomTom' },
+  { id: 'haifa', label: 'Haifa, Israel', subtitle: 'Bahai Gardens · 10×10 km · GTFS' },
+  { id: 'rio', label: 'Rio de Janeiro, Brazil', subtitle: 'Centro · 10×10 km · GTFS · TomTom' },
 ] as const;

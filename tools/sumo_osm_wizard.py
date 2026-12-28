@@ -42,6 +42,14 @@ CONVERTER = REPO_ROOT / "tools" / "sumo_to_sumoviz.py"
 
 MAX_OSM_DOWNLOAD_BYTES = 64 * 1024 * 1024
 MAX_BBOX_AREA_KM2 = 25.0
+
+# Metro-scale runs keep only arterial roads and street tram so the network and bundle stay browser-sized.
+BACKBONE_EDGE_TYPES = (
+    "highway.motorway,highway.motorway_link,highway.trunk,highway.trunk_link,"
+    "highway.primary,highway.primary_link,highway.secondary,highway.secondary_link,"
+    "highway.tertiary,highway.tertiary_link,railway.tram"
+)
+_BACKBONE = False
 R_EARTH = 6378137.0
 
 VALID_VEHICLES = ("car", "bus", "truck", "bike", "pedestrian", "rail")
@@ -145,7 +153,7 @@ def _parse_vehicles(raw: str) -> list[str]:
     return out or ["car"]
 
 
-def _download_stream_to_file(url: str, out_path: Path, timeout: int = 35) -> None:
+def _download_stream_to_file(url: str, out_path: Path, timeout: int = 240) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "SUMO-Lens/1.0 (+https://github.com/Safadiyazan/sumo-lens)"})
     total = 0
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -248,6 +256,8 @@ def _build_osm_network(
         "--keep-edges.components", "1",
         "--no-turnarounds.tls", "true",
     ]
+    if _BACKBONE:
+        cmd.extend(["--keep-edges.by-type", BACKBONE_EDGE_TYPES])
     if keep_ptstops or ptstop_out is not None:
         cmd.append("--geometry.remove.keep-ptstops")
     if ptstop_out is not None:
@@ -630,6 +640,7 @@ def main() -> int:
     parser.add_argument("--name", default=None, help="Scenario display name inside SUMO Lens.")
     parser.add_argument("--scenario-tag", default="Real SUMO Run", help="Scenario badge label.")
     parser.add_argument("--vehicles", default="car,bus,truck,bike", help="Comma-separated classes: car,bus,truck,bike,pedestrian,rail.")
+    parser.add_argument("--backbone", action="store_true", help="Metro scale: keep only arterial roads and street tram (use with --allow-large).")
     parser.add_argument("--demand", choices=["light", "medium", "heavy"], default="medium", help="Traffic demand density preset.")
     parser.add_argument("--end", type=int, default=180, help="Simulation duration in seconds (default: 180, clamped 30..7200).")
     parser.add_argument("--step-length", type=float, default=0.5, help="SUMO step length in seconds (default: 0.5).")
@@ -656,6 +667,8 @@ def main() -> int:
     parser.add_argument("--keep-sumo-files", type=Path, default=None, help="Optional folder to save generated .net.xml, routes, and osm.sumocfg.")
     parser.add_argument("--gzip", action="store_true", help="Gzip-compress output .sumoviz bundle(s).")
     args = parser.parse_args()
+    global _BACKBONE
+    _BACKBONE = bool(args.backbone)
 
     sumo_bin = shutil.which("sumo")
     if not sumo_bin:

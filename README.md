@@ -31,15 +31,17 @@ Drop in a SUMO result. Get a 3D playback on a real map, a side-by-side A/B score
 
 ## The five city samples
 
-Each sample is a real 1-hour SUMO run on real OpenStreetMap roads, with a baseline and an intervention. Zurich also uses the real Wednesday morning-peak tram and bus timetable (VBZ GTFS, CC0). Samples are rebuilt by the [Build City Samples](.github/workflows/build-city-samples.yml) workflow.
+Each sample is a 10 × 10 km metro area centred on an iconic place: a 30-minute Wednesday morning-peak SUMO run, mid demand, on the main road network (arterials and tram) from OpenStreetMap, with a baseline and an intervention. Buses and trams follow the real public timetable (GTFS) and speeds are checked against TomTom where it has coverage. Samples are rebuilt by the [Build City Samples](.github/workflows/build-city-samples.yml) workflow.
 
-| City | Area | Real timetable (GTFS) | Real speeds (TomTom) |
-| :--- | :--- | :---: | :---: |
-| Zurich, Switzerland | HB / Bahnhofstrasse | VBZ | Yes |
-| New York, US | Midtown | MTA Manhattan buses | Yes |
-| London, UK | Oxford Circus | — | Yes |
-| Haifa, Israel | Hadar | — | Not available (no probe coverage) |
-| Rio de Janeiro, Brazil | Centro | — | Yes |
+| City | Centre | Timetable (GTFS) | TomTom check |
+| :--- | :--- | :--- | :---: |
+| Zurich, Switzerland | Bahnhofstrasse | VBZ | If covered |
+| New York, US | Times Square | MTA Manhattan buses | If covered |
+| London, UK | Trafalgar Square | TfL | If covered |
+| Haifa, Israel | Bahai Gardens | Ministry of Transport | If covered |
+| Rio de Janeiro, Brazil | Centro | Rio city transport secretariat | If covered |
+
+Each bundle states which checks it passed. At 10 km scale minor streets are left out and the output is sampled every 5 s to fit the browser. See [Trust](docs/TRUST.md).
 
 ## Run your own
 
