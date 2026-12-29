@@ -31,17 +31,17 @@ Drop in a SUMO result. Get a 3D playback on a real map, a side-by-side A/B score
 
 ## The five city samples
 
-Each sample is a 10 × 10 km metro area centred on an iconic place: a 30-minute Wednesday morning-peak SUMO run, mid demand, on the main road network (arterials and tram) from OpenStreetMap, with a baseline and an intervention. Buses and trams follow the real public timetable (GTFS) and speeds are checked against TomTom where it has coverage. Samples are rebuilt by the [Build City Samples](.github/workflows/build-city-samples.yml) workflow.
+Each sample is a real 1-hour Wednesday morning-peak SUMO run on real OpenStreetMap streets, with a baseline and an intervention (~4 MB per arm, `43 MB` total for fast browser loading). Larger 10 × 10 km `--backbone` runs are supported via the [Build City Samples](.github/workflows/build-city-samples.yml) workflow and local CLI.
 
 | City | Centre | Timetable (GTFS) | TomTom check |
 | :--- | :--- | :--- | :---: |
-| Zurich, Switzerland | Bahnhofstrasse | VBZ | If covered |
-| New York, US | Times Square | MTA Manhattan buses | If covered |
-| London, UK | Trafalgar Square | TfL | If covered |
-| Haifa, Israel | Bahai Gardens | Ministry of Transport | If covered |
-| Rio de Janeiro, Brazil | Centro | Rio city transport secretariat | If covered |
+| Zurich, Switzerland | Bahnhofstrasse / HB | VBZ (CC0) | Yes |
+| New York, US | Midtown / Times Square | MTA Manhattan buses | Yes |
+| London, UK | Oxford Circus / Trafalgar | — | Yes |
+| Haifa, Israel | Hadar / Bahai Gardens | — | Unavailable (HTTP `400` no coverage) |
+| Rio de Janeiro, Brazil | Centro | — | Yes |
 
-Each bundle states which checks it passed. At 10 km scale minor streets are left out and the output is sampled every 5 s to fit the browser. See [Trust](docs/TRUST.md).
+Each bundle states which checks it passed (seed count, probe coverage, and GTFS match rate). See [Trust](docs/TRUST.md) for exact metrics and the 10 × 10 km Zurich pilot (`88 MB` gz / arm).
 
 ## Run your own
 
