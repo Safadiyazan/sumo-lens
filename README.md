@@ -77,6 +77,7 @@ No local SUMO? Use the [Colab notebook](colab/sumo_runner.ipynb). Restricted dat
 | [User research](docs/UXR.md) | Personas, jobs to be done, test plan |
 | [GTFS transit sync](docs/GTFS_TRANSIT_SYNC.md) | How real timetables are coupled to SUMO, with measured results |
 | [Trust: validation, security, privacy](docs/TRUST.md) | What we measure, what we do not claim, how data is protected |
+| [TODO](docs/TODO.md) | Prioritized next steps (P0/P1/P2) with owner hats and exit criteria |
 
 ## The story
 
